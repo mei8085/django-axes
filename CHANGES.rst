@@ -2,6 +2,23 @@
 Changes
 =======
 
+Unreleased
+----------
+
+- Add session audit association to ``AccessLog``. Logins and logouts are
+  matched per session via the existing session key hash, so logging out of
+  one session no longer closes the other open sessions of the same account
+  and open sessions stay queryable through ``logout_time`` and the new
+  ``is_open`` property.
+- Add ``start_observed`` and ``end_observed`` evidence flags to
+  ``AccessLog`` (migration ``axes.0011``). A logout without a matching login
+  record now creates one log with an inferred, non-observed start and an
+  observed end instead of being dropped; existing closed logs are backfilled
+  as having observed ends.
+- Make repeated login and logout signals for the same session idempotent so
+  duplicate notifications do not create another access log. Only the SHA-256
+  hash of the session key is stored, never the reusable session key itself.
+
 9.1.0 (2026-11-22)
 ------------------
 

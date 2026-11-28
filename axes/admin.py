@@ -100,24 +100,72 @@ class AccessAttemptAdmin(admin.ModelAdmin):
         )
 
 
+class SessionStateFilter(admin.SimpleListFilter):
+    title = _("Session state")
+    parameter_name = "session_state"
+
+    def lookups(self, request, model_admin):
+        return (
+            ("open", _("Open")),
+            ("closed", _("Closed")),
+            ("inferred_start", _("Inferred start")),
+        )
+
+    def queryset(self, request, queryset):
+        if self.value() == "open":
+            return queryset.filter(logout_time__isnull=True)
+        if self.value() == "closed":
+            return queryset.filter(logout_time__isnull=False)
+        if self.value() == "inferred_start":
+            return queryset.filter(start_observed=False)
+        return queryset
+
+
 class AccessLogAdmin(admin.ModelAdmin):
     list_display = (
         "attempt_time",
         "logout_time",
+        "session_state",
+        "session_identifier",
         "ip_address",
         "username",
         "user_agent",
         "path_info",
     )
 
-    list_filter = ["attempt_time", "logout_time", "path_info"]
+    list_filter = [
+        "attempt_time",
+        "logout_time",
+        "path_info",
+        "start_observed",
+        "end_observed",
+        SessionStateFilter,
+    ]
 
-    search_fields = ["ip_address", "user_agent", "username", "path_info"]
+    search_fields = [
+        "ip_address",
+        "user_agent",
+        "username",
+        "path_info",
+        "session_hash",
+    ]
 
     date_hierarchy = "attempt_time"
 
     fieldsets = (
-        (None, {"fields": ("username", "path_info")}),
+        (
+            None,
+            {
+                "fields": (
+                    "username",
+                    "path_info",
+                    "logout_time",
+                    "start_observed",
+                    "end_observed",
+                    "session_identifier",
+                )
+            },
+        ),
         (_("Meta Data"), {"fields": ("user_agent", "ip_address", "http_accept")}),
     )
 
@@ -129,7 +177,24 @@ class AccessLogAdmin(admin.ModelAdmin):
         "path_info",
         "attempt_time",
         "logout_time",
+        "session_identifier",
+        "start_observed",
+        "end_observed",
     ]
+
+    @admin.display(description=_("Session state"))
+    def session_state(self, obj: AccessLog) -> str:
+        if obj.logout_time is None:
+            return _("Open")
+        if not obj.start_observed:
+            return _("Closed (inferred start)")
+        return _("Closed")
+
+    @admin.display(description=_("Session"))
+    def session_identifier(self, obj: AccessLog) -> str:
+        # Only the SHA-256 hash is stored, never the reusable session key.
+        # Show a short prefix for correlation; the full hash is searchable.
+        return obj.session_hash[:12] if obj.session_hash else _("No session")
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

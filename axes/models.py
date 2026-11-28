@@ -74,9 +74,32 @@ class AccessLog(AccessBase):
     session_hash = models.CharField(
         _("Session key hash (sha256)"), default="", blank=True, max_length=64
     )
+    start_observed = models.BooleanField(
+        _("Login observed"),
+        default=True,
+        help_text=_(
+            "Designates whether the session start (login) was observed. "
+            "Unchecked means the start was inferred from an observed logout "
+            "without a matching login record."
+        ),
+    )
+    end_observed = models.BooleanField(
+        _("Logout observed"),
+        default=False,
+        help_text=_(
+            "Designates whether the session end (logout) was observed. "
+            "Unchecked means the session is still open or was never closed "
+            "by an observed logout."
+        ),
+    )
 
     def __str__(self):
         return f"Access Log for {self.username} @ {self.attempt_time}"
+
+    @property
+    def is_open(self) -> bool:
+        """Return whether the session lacks an observed logout (is unclosed)."""
+        return self.logout_time is None
 
     class Meta:
         verbose_name = _("access log")

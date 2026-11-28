@@ -305,18 +305,31 @@ class AxesDatabaseHandler(AbstractAxesHandler, AxesBaseHandler):
         self.clean_expired_user_attempts(request, credentials)
 
         if not settings.AXES_DISABLE_ACCESS_LOG:
-            # 2. database query: Insert new access logs with login time
-            AccessLog.objects.create(
-                username=username,
-                ip_address=request.axes_ip_address,
-                user_agent=request.axes_user_agent,
-                http_accept=request.axes_http_accept,
-                path_info=request.axes_path_info,
-                attempt_time=request.axes_attempt_time,
-                # evaluate session hash here to ensure having the correct
-                # value which is stored on the backend
-                session_hash=get_client_session_hash(request),
-            )
+            # 2. database query: Insert new access logs with login time.
+            # Repeated login signals for the same still-open session are
+            # idempotent and do not create another piece of audit history.
+            session_hash = get_client_session_hash(request)
+            open_logs = self.get_open_access_logs(username, session_hash)
+            if open_logs.exists():
+                log.info(
+                    "AXES: Login signal for an already open session %s, "
+                    "keeping the existing access log.",
+                    client_str,
+                )
+            else:
+                AccessLog.objects.create(
+                    username=username,
+                    ip_address=request.axes_ip_address,
+                    user_agent=request.axes_user_agent,
+                    http_accept=request.axes_http_accept,
+                    path_info=request.axes_path_info,
+                    attempt_time=request.axes_attempt_time,
+                    # evaluate session hash here to ensure having the correct
+                    # value which is stored on the backend
+                    session_hash=session_hash,
+                    start_observed=True,
+                    end_observed=False,
+                )
 
         if settings.AXES_RESET_ON_SUCCESS:
             # 3. database query: Reset failed attempts for the logging in user
@@ -330,6 +343,12 @@ class AxesDatabaseHandler(AbstractAxesHandler, AxesBaseHandler):
     def user_logged_out(self, sender, request, user, **kwargs):
         """
         When user logs out, update the AccessLog related to the user.
+
+        Only the access log of the session performing the logout is closed,
+        so concurrent sessions of the same account stay open. When no login
+        evidence exists for the session a single access log with an inferred
+        (not observed) start is created instead of dropping the evidence.
+        Repeated logout signals are idempotent.
         """
 
         username = user.get_username() if user else None
@@ -347,14 +366,71 @@ class AxesDatabaseHandler(AbstractAxesHandler, AxesBaseHandler):
 
         log.info("AXES: Successful logout by %s.", client_str)
 
-        if username and not settings.AXES_DISABLE_ACCESS_LOG:
-            # 2. database query: Update existing attempt logs with logout time
+        if not username or settings.AXES_DISABLE_ACCESS_LOG:
+            return
+
+        session_hash = get_client_session_hash(request)
+
+        if not session_hash:
+            # No session engine is configured, so events cannot be attributed
+            # to a specific session. Keep the legacy behaviour of closing all
+            # open logs for the username instead of fabricating session links.
             AccessLog.objects.filter(
-                username=username,
-                logout_time__isnull=True,
-                # update only access log for given session
-                session_hash=get_client_session_hash(request),
-            ).update(logout_time=request.axes_attempt_time)
+                username=username, logout_time__isnull=True
+            ).update(logout_time=request.axes_attempt_time, end_observed=True)
+            return
+
+        open_logs = self.get_open_access_logs(username, session_hash)
+
+        if open_logs.exists():
+            # 2. database query: close every open log of this session only
+            open_logs.update(logout_time=request.axes_attempt_time, end_observed=True)
+            return
+
+        # No open login evidence. A repeated logout of an already closed
+        # session requires no new record; otherwise record the observed
+        # logout together with an inferred session start.
+        if AccessLog.objects.filter(
+            username=username, session_hash=session_hash
+        ).exists():
+            log.info(
+                "AXES: Repeated logout signal for the closed session of %s, "
+                "no new access log created.",
+                client_str,
+            )
+            return
+
+        AccessLog.objects.create(
+            username=username,
+            ip_address=request.axes_ip_address,
+            user_agent=request.axes_user_agent,
+            http_accept=request.axes_http_accept,
+            path_info=request.axes_path_info,
+            attempt_time=request.axes_attempt_time,
+            logout_time=request.axes_attempt_time,
+            session_hash=session_hash,
+            # the logout was observed, the start was only inferred
+            start_observed=False,
+            end_observed=True,
+        )
+
+    @staticmethod
+    def get_open_access_logs(username: Optional[str], session_hash: str) -> QuerySet:
+        """
+        Return the unclosed access logs for the given session.
+
+        Logs without a session hash cannot be matched to a specific session
+        and are never returned, so a logout in such a setup does not close
+        unrelated open sessions of the same username.
+        """
+
+        if not session_hash:
+            return AccessLog.objects.none()
+        return AccessLog.objects.filter(
+            username=username,
+            session_hash=session_hash,
+            logout_time__isnull=True,
+        )
 
     def filter_user_attempts(
         self, request: HttpRequest, credentials: Optional[dict] = None

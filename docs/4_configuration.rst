@@ -172,7 +172,23 @@ with the ``AXES_HANDLER`` setting in project configuration:
 
 .. note::
   To keep track of concurrent sessions AccessLog stores an hash of ``session_key`` if the session engine is configured.
-  When no session engine is configured each access is stored with the same dummy value, then a logout will cause each *not-logged-out yet* logs to set a logout time.
+  The raw session key is never stored, only its SHA-256 hash, so the audit log cannot be used to replay a session.
+  Each login and logout is matched to its own session through the hash: logging out of one session only closes
+  that session's AccessLog and never closes other open sessions of the same account. Logs whose
+  ``logout_time`` is empty are unclosed sessions; the admin offers a *Session state* filter for them.
+
+  Every AccessLog records the evidence it was built from:
+
+  - ``start_observed`` is checked when the login signal was observed. It is unchecked when a logout signal
+    arrives without a matching login record: the session start is then inferred and stamped at the logout time,
+    while ``end_observed`` is checked, so observed logouts and inferred starts stay distinguishable.
+  - ``end_observed`` is checked when the logout signal was observed.
+  - Repeated login or logout signals for the same session are idempotent and do not create another
+    AccessLog, so duplicate notifications never produce another piece of authentication history.
+
+  When no session engine is configured each access is stored with the same dummy value, so events cannot be
+  attributed to a specific session and a logout keeps the legacy behaviour of closing every open log of the
+  same username.
   Due to how ``django.contrib.auth`` works it is not possible to correctly track the logout of a session in which the user changed its password, since it will create a new session without firing any logout event.
 
 - ``axes.handlers.cache.AxesCacheHandler``
