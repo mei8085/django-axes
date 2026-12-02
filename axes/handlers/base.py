@@ -1,6 +1,6 @@
 import re
 from abc import ABC, abstractmethod
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from warnings import warn
 
 from django.urls import reverse
@@ -14,6 +14,9 @@ from axes.helpers import (
     is_client_method_whitelisted,
     is_user_attempt_whitelisted,
 )
+
+if TYPE_CHECKING:
+    from axes.retention import FailureLogPruneResult
 
 
 class AbstractAxesHandler(ABC):
@@ -231,6 +234,21 @@ class AxesBaseHandler:  # pylint: disable=unused-argument
 
         """
         return 0
+
+    def prune_failure_logs(
+        self,
+        *,
+        retention_days: Optional[int] = None,
+        per_user_limit: Optional[int] = None,
+        total_limit: Optional[int] = None,
+    ) -> Optional["FailureLogPruneResult"]:
+        """Apply the combined retention policy to access failure logs.
+
+        Only the database handler stores failure logs, so other handlers
+        have nothing to prune. Overwrite this on specialized handlers that
+        persist failure logs elsewhere.
+        """
+        return None
 
 
 class AxesHandler(AbstractAxesHandler, AxesBaseHandler):

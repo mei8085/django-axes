@@ -94,6 +94,51 @@ management commands with the Django ``manage.py`` or ``django-admin`` command he
 - ``python manage.py axes_reset_logs (age)``
   will reset (i.e. delete) AccessLog records that are older
   than the given age where the default is 30 days.
+- ``python manage.py axes_reset_failure_logs (age)``
+  will reset (i.e. delete) AccessFailureLog records that are older
+  than the given age where the default is 30 days.
+
+
+Retaining access failure logs
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Access failure logs can grow without bound. Axes supports a combined
+retention policy that limits how long and how many of these records are
+kept. The policy is made of three settings, each of which can be set to
+``None`` to disable that limit:
+
+- ``AXES_ACCESS_FAILURE_LOG_RETENTION_DAYS`` removes records older than
+  the given number of days.
+- ``AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT`` keeps at most that many
+  records for each username.
+- ``AXES_ACCESS_FAILURE_LOG_TOTAL_LIMIT`` keeps at most that many
+  records in the whole database.
+
+For example, the following configuration keeps failure logs for 90 days,
+at most 100 records per username and at most 10000 records in total::
+
+    AXES_ENABLE_ACCESS_FAILURE_LOG = True
+    AXES_ACCESS_FAILURE_LOG_RETENTION_DAYS = 90
+    AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT = 100
+    AXES_ACCESS_FAILURE_LOG_TOTAL_LIMIT = 10000
+
+Run the policy with::
+
+    python manage.py axes_prune_failure_logs
+
+Every enabled limit is enforced in the order retention age, per user
+limit and total limit. Records are always removed oldest first, with the
+primary key as the tie breaker, so the records that remain have a stable
+order. The command prints how many records each limit removed, and when
+a stage fails it reports the error together with the counts of the
+stages that already succeeded. Command line options
+``--age-days``, ``--per-user-limit`` and ``--total-limit`` override the
+settings; pass ``0`` to disable a limit for one run.
+
+The per user limit is also applied automatically after each failed
+login when ``AXES_ENABLE_ACCESS_FAILURE_LOG`` is enabled, independently
+of the command. Pruning only removes ``AccessFailureLog`` audit records;
+the ``AccessAttempt`` records used for lockout checks are not touched.
 
 
 Resetting attempts programmatically by APIs

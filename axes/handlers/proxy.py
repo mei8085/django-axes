@@ -2,7 +2,7 @@
 # pylint generates false negatives from proxy class method overrides
 
 from logging import getLogger
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from django.utils.module_loading import import_string
 from django.utils.timezone import now
@@ -16,6 +16,9 @@ from axes.helpers import (
     get_client_http_accept,
     toggleable,
 )
+
+if TYPE_CHECKING:
+    from axes.retention import FailureLogPruneResult
 
 log = getLogger(__name__)
 
@@ -71,7 +74,21 @@ class AxesProxyHandler(AbstractAxesHandler, AxesBaseHandler):
         cls, *, username: str, limit: Optional[int] = None
     ) -> int:
         return cls.get_implementation().remove_out_of_limit_failure_logs(
-            username=username
+            username=username, limit=limit
+        )
+
+    @classmethod
+    def prune_failure_logs(
+        cls,
+        *,
+        retention_days: Optional[int] = None,
+        per_user_limit: Optional[int] = None,
+        total_limit: Optional[int] = None,
+    ) -> Optional["FailureLogPruneResult"]:
+        return cls.get_implementation().prune_failure_logs(
+            retention_days=retention_days,
+            per_user_limit=per_user_limit,
+            total_limit=total_limit,
         )
 
     @staticmethod

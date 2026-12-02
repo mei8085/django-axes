@@ -7,6 +7,7 @@ from django.utils.module_loading import import_string
 
 from axes.backends import AxesStandaloneBackend
 from axes.conf import LockoutTier, settings
+from axes.retention import FailureLogRetentionError, FailureLogRetentionPolicy
 
 
 class Messages:
@@ -34,6 +35,12 @@ class Messages:
     LOCKOUT_TIERS_INVALID = (
         "AXES_LOCKOUT_TIERS must be a list of LockoutTier instances."
     )
+    RETENTION_INVALID = (
+        "AXES_ACCESS_FAILURE_LOG_RETENTION_DAYS, "
+        "AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT and "
+        "AXES_ACCESS_FAILURE_LOG_TOTAL_LIMIT must each be a positive integer "
+        "or None."
+    )
 
 
 class Hints:
@@ -45,6 +52,10 @@ class Hints:
     LOCKOUT_PARAMETERS_INVALID = "Add 'ip_address' to AXES_LOCKOUT_PARAMETERS."
     LOCKOUT_TIERS_CONFLICT = "Remove AXES_COOLOFF_TIME when using AXES_LOCKOUT_TIERS."
     LOCKOUT_TIERS_INVALID = "Use: AXES_LOCKOUT_TIERS = [LockoutTier(failures=3, cooloff=timedelta(minutes=15)), ...]"
+    RETENTION_INVALID = (
+        "Set the invalid setting to a positive integer, or to None to "
+        "disable that retention limit."
+    )
 
 
 class Codes:
@@ -56,6 +67,7 @@ class Codes:
     LOCKOUT_PARAMETERS_INVALID = "axes.W006"
     LOCKOUT_TIERS_CONFLICT = "axes.W007"
     LOCKOUT_TIERS_INVALID = "axes.W008"
+    RETENTION_INVALID = "axes.W009"
 
 
 @register(Tags.security, Tags.caches, Tags.compatibility)
@@ -237,6 +249,27 @@ def is_valid_tiers_list(tiers) -> bool:
     if not isinstance(tiers, (list, tuple)):
         return False
     return all(isinstance(t, LockoutTier) for t in tiers)
+
+
+@register(Tags.compatibility)
+def axes_failure_log_retention_check(
+    app_configs, **kwargs
+):  # pylint: disable=unused-argument
+    warnings = []
+
+    policy = FailureLogRetentionPolicy.from_settings(settings)
+    try:
+        policy.validate()
+    except FailureLogRetentionError:
+        warnings.append(
+            Warning(
+                msg=Messages.RETENTION_INVALID,
+                hint=Hints.RETENTION_INVALID,
+                id=Codes.RETENTION_INVALID,
+            )
+        )
+
+    return warnings
 
 
 @register

@@ -107,6 +107,17 @@ settings.AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT = getattr(
     settings, "AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT", 1000
 )
 
+# Combined retention policy for access failure logs. Each setting is a
+# positive integer limit or None to disable that limit. The limits are
+# applied together by the axes_prune_failure_logs management command.
+settings.AXES_ACCESS_FAILURE_LOG_RETENTION_DAYS = getattr(
+    settings, "AXES_ACCESS_FAILURE_LOG_RETENTION_DAYS", None
+)
+
+settings.AXES_ACCESS_FAILURE_LOG_TOTAL_LIMIT = getattr(
+    settings, "AXES_ACCESS_FAILURE_LOG_TOTAL_LIMIT", None
+)
+
 settings.AXES_HANDLER = getattr(
     settings, "AXES_HANDLER", "axes.handlers.database.AxesDatabaseHandler"
 )

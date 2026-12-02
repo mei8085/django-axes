@@ -29,6 +29,12 @@ from axes.models import (
     AccessFailureLog,
     AccessLog,
 )
+from axes.retention import (
+    RETENTION_ORDERING,
+    FailureLogPruneResult,
+    FailureLogRetentionError,
+    FailureLogRetentionPolicy,
+)
 from axes.signals import user_locked_out
 
 log = getLogger(__name__)
@@ -98,15 +104,145 @@ class AxesDatabaseHandler(AbstractAxesHandler, AxesBaseHandler):
         self,
         *,
         username: str,
-        limit: Optional[int] = settings.AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT,
+        limit: Optional[int] = None,
     ) -> int:
-        count = 0
+        """
+        Remove the oldest failure logs for ``username`` that exceed ``limit``.
+
+        The newest ``limit`` records (ordered by attempt time with the primary
+        key as a tie breaker) are always kept, so the surviving audit trail
+        has a stable order. When ``limit`` is not given,
+        ``settings.AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT`` is used.
+        """
+
+        if limit is None:
+            limit = settings.AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT
+        if limit is None:
+            return 0
+
         failures = AccessFailureLog.objects.filter(username=username)
-        out_of_limit_failures_logs = failures.count() - limit
-        if out_of_limit_failures_logs > 0:
-            for failure in failures[:out_of_limit_failures_logs]:
-                failure.delete()
-                count += 1
+        return self._delete_overflow(failures, limit)
+
+    def prune_failure_logs(
+        self,
+        *,
+        retention_days: Optional[int] = None,
+        per_user_limit: Optional[int] = None,
+        total_limit: Optional[int] = None,
+    ) -> FailureLogPruneResult:
+        """
+        Apply the combined retention policy to the access failure log table.
+
+        Every enabled limit is enforced in a separate transaction, in the
+        order retention age, per user limit and total table limit. A failure
+        in one stage does not roll back the stages that already succeeded,
+        and the returned result reports the per-stage counts together with
+        the error so that callers can see exactly what happened.
+        """
+
+        policy = FailureLogRetentionPolicy(
+            retention_days=retention_days,
+            per_user_limit=per_user_limit,
+            total_limit=total_limit,
+        )
+        result = FailureLogPruneResult(policy=policy)
+
+        try:
+            policy.validate()
+        except FailureLogRetentionError as ex:
+            log.error("AXES: Invalid failure log retention policy: %s", ex)
+            result.error = str(ex)
+            return result
+
+        write_db = router.db_for_write(AccessFailureLog)
+
+        if policy.retention_days is not None:
+            try:
+                with transaction.atomic(using=write_db):
+                    threshold = timezone.now() - timedelta(days=policy.retention_days)
+                    count, _ = (
+                        AccessFailureLog.objects.using(write_db)
+                        .filter(attempt_time__lte=threshold)
+                        .delete()
+                    )
+                result.removed_by_age = count
+            except Exception as ex:
+                result.error = str(ex)
+                log.exception(
+                    "AXES: Failure log retention pruning failed while removing "
+                    "records older than %s days.",
+                    policy.retention_days,
+                )
+                return result
+
+        if policy.per_user_limit is not None:
+            try:
+                result.removed_by_per_user_limit = self._prune_per_user_limit(
+                    policy.per_user_limit, write_db
+                )
+            except Exception as ex:
+                result.error = str(ex)
+                log.exception(
+                    "AXES: Failure log retention pruning failed while applying "
+                    "the per user limit of %s.",
+                    policy.per_user_limit,
+                )
+                return result
+
+        if policy.total_limit is not None:
+            try:
+                with transaction.atomic(using=write_db):
+                    result.removed_by_total_limit = self._delete_overflow(
+                        AccessFailureLog.objects.using(write_db),
+                        policy.total_limit,
+                    )
+            except Exception as ex:
+                result.error = str(ex)
+                log.exception(
+                    "AXES: Failure log retention pruning failed while applying "
+                    "the total limit of %s.",
+                    policy.total_limit,
+                )
+                return result
+
+        log.info(
+            "AXES: Failure log retention pruning removed %s records "
+            "(age: %s, per user: %s, total: %s).",
+            result.removed,
+            result.removed_by_age,
+            result.removed_by_per_user_limit,
+            result.removed_by_total_limit,
+        )
+        return result
+
+    def _prune_per_user_limit(self, limit: int, using: str) -> int:
+        count = 0
+        usernames = (
+            AccessFailureLog.objects.using(using)
+            .values_list("username", flat=True)
+            .distinct()
+        )
+        for username in usernames:
+            with transaction.atomic(using=using):
+                count += self._delete_overflow(
+                    AccessFailureLog.objects.using(using).filter(username=username),
+                    limit,
+                )
+        return count
+
+    def _delete_overflow(self, queryset: QuerySet, limit: int) -> int:
+        """
+        Delete every record beyond ``limit`` in ``queryset``.
+
+        The records kept are the first ``limit`` rows in the stable retention
+        ordering (newest first), so identical attempt times are resolved by
+        primary key instead of relying on database dependent row order.
+        """
+
+        keep_ids = list(
+            queryset.order_by(*RETENTION_ORDERING).values_list("pk", flat=True)[:limit]
+        )
+        count, _ = queryset.exclude(pk__in=keep_ids).delete()
         return count
 
     def get_failures(self, request, credentials: Optional[dict] = None) -> int:

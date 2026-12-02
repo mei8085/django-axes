@@ -2,6 +2,22 @@
 Changes
 =======
 
+Unreleased
+----------
+
+- Add a combined retention policy for access failure logs. The new
+  ``AXES_ACCESS_FAILURE_LOG_RETENTION_DAYS`` and
+  ``AXES_ACCESS_FAILURE_LOG_TOTAL_LIMIT`` settings, together with the
+  existing ``AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT``, limit the maximum
+  record age, the number of records per username and the total number of
+  records. They are applied together by the new
+  ``axes_prune_failure_logs`` management command, which reports the
+  per-limit removal counts and keeps the newest records in a stable
+  order. Invalid settings trigger the ``axes.W009`` system check.
+- Remove the oldest access failure logs instead of the newest ones when
+  ``AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT`` is exceeded, so that the
+  most recent audit records are kept.
+
 9.1.0 (2026-11-22)
 ------------------
 

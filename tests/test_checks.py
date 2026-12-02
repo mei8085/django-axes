@@ -194,3 +194,43 @@ class LockoutTiersCheckTestCase(AxesTestCase):
             id=Codes.LOCKOUT_TIERS_INVALID,
         )
         self.assertIn(warning, warnings)
+
+
+class FailureLogRetentionCheckTestCase(AxesTestCase):
+    @override_settings(
+        AXES_ACCESS_FAILURE_LOG_RETENTION_DAYS=None,
+        AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT=None,
+        AXES_ACCESS_FAILURE_LOG_TOTAL_LIMIT=None,
+    )
+    def test_retention_disabled_no_warning(self):
+        warnings = run_checks()
+        self.assertEqual(warnings, [])
+
+    @override_settings(
+        AXES_ACCESS_FAILURE_LOG_RETENTION_DAYS=30,
+        AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT=100,
+        AXES_ACCESS_FAILURE_LOG_TOTAL_LIMIT=10000,
+    )
+    def test_valid_retention_limits_no_warning(self):
+        warnings = run_checks()
+        self.assertEqual(warnings, [])
+
+    @override_settings(AXES_ACCESS_FAILURE_LOG_RETENTION_DAYS=0)
+    def test_invalid_retention_days_warns(self):
+        warnings = run_checks()
+        warning = Warning(
+            msg=Messages.RETENTION_INVALID,
+            hint=Hints.RETENTION_INVALID,
+            id=Codes.RETENTION_INVALID,
+        )
+        self.assertIn(warning, warnings)
+
+    @override_settings(AXES_ACCESS_FAILURE_LOG_TOTAL_LIMIT="1000")
+    def test_invalid_total_limit_warns(self):
+        warnings = run_checks()
+        warning = Warning(
+            msg=Messages.RETENTION_INVALID,
+            hint=Hints.RETENTION_INVALID,
+            id=Codes.RETENTION_INVALID,
+        )
+        self.assertIn(warning, warnings)

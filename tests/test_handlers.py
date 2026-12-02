@@ -319,10 +319,22 @@ class AxesDatabaseHandlerTestCase(AxesHandlerBaseTestCase):
         _more = 10
         for i in range(settings.AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT + _more):
             self.create_failure_log()
-        self.assertEqual(
-            _more,
-            AxesProxyHandler.remove_out_of_limit_failure_logs(username=self.username),
+        removed = AxesProxyHandler.remove_out_of_limit_failure_logs(
+            username=self.username
         )
+        self.assertEqual(_more, removed)
+        # The newest records are kept, so the highest primary keys survive.
+        remaining_pks = set(
+            AccessFailureLog.objects.filter(username=self.username).values_list(
+                "pk", flat=True
+            )
+        )
+        expected_pks = set(
+            AccessFailureLog.objects.order_by("-pk").values_list("pk", flat=True)[
+                : settings.AXES_ACCESS_FAILURE_LOG_PER_USER_LIMIT
+            ]
+        )
+        self.assertEqual(remaining_pks, expected_pks)
 
     @override_settings(AXES_RESET_ON_SUCCESS=True)
     def test_handler(self):
